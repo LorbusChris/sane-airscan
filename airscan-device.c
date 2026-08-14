@@ -989,6 +989,45 @@ device_geom_compute (SANE_Fixed tl, SANE_Fixed br,
     return geom;
 }
 
+/* Adjust scan geometry, taking ADF justification into account
+ *
+ * SANE frontends assume that the coordinate origin is at the top-left
+ * corner of the page being scanned, while scanner's coordinates are
+ * relative to the entire scan window. If ADF justifies paper to the
+ * right or center of the scan window, these origins don't match, and
+ * the requested scan region needs to be shifted accordingly, or the
+ * scanned image will be cut off at the paper side opposite to the
+ * justification edge.
+ *
+ * We assume here that the requested scan region ends at the far edge
+ * of the page (i.e., br-x/br-y specifies the page size), which is how
+ * frontends normally setup the scan window.
+ */
+static void
+device_geom_justify (device_geom *geom, SANE_Word maxlen,
+        ID_JUSTIFICATION justification)
+{
+    SANE_Word space = maxlen - (geom->off + geom->len);
+
+    if (space <= 0) {
+        return;
+    }
+
+    switch (justification) {
+    case ID_JUSTIFICATION_RIGHT:
+    case ID_JUSTIFICATION_BOTTOM:
+        geom->off += space;
+        break;
+
+    case ID_JUSTIFICATION_CENTER:
+        geom->off += space / 2;
+        break;
+
+    default:
+        break;
+    }
+}
+
 /* Choose image format
  */
 static ID_FORMAT
@@ -1033,6 +1072,16 @@ device_stm_start_scan (device *dev)
 
     geom_y = device_geom_compute(dev->opt.tl_y, dev->opt.br_y,
         src->min_hei_px, src->max_hei_px, y_resolution, dev->opt.caps.units);
+
+    /* If paper in the ADF is not left/top-justified, shift the
+     * requested scan region to follow the paper position
+     */
+    if (dev->opt.src != ID_SOURCE_PLATEN) {
+        device_geom_justify(&geom_x, src->max_wid_px,
+            dev->opt.caps.justification_x);
+        device_geom_justify(&geom_y, src->max_hei_px,
+            dev->opt.caps.justification_y);
+    }
 
     dev->job_skip_x = geom_x.skip;
     dev->job_skip_y = geom_y.skip;
